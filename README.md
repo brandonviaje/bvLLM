@@ -1,6 +1,6 @@
 # bvLLM
 
-**A KV-cache-aware LLM inference router, in Go.** bvLLM sends each prompt to the model replica that has already seen most of it, so that replica can skip recomputing what's in its cache.
+**A KV-cache-aware LLM inference router in Go.** bvLLM sends each prompt to the model replica that has already seen most of it, so that replica can skip recomputing what's in its cache.
 
 ## Why
 
@@ -69,7 +69,7 @@ Dashed boxes are stubs. [docs/architecture.md](docs/architecture.md) explains wh
 | Open-loop load generator | `cmd/loadgen` | done (multi-turn chat workload) |
 | Prometheus metrics | `internal/metrics` | done (Grafana dashboard is week 3) |
 
-## Quickstart: no GPU, no model
+## How to Run: no GPU, no model
 
 Run each command in its own terminal:
 
