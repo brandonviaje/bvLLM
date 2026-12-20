@@ -1,19 +1,42 @@
 package policy
 
-import "github.com/brandonviaje/bvLLM/internal/backend"
+import (
+	"math"
+	"math/rand/v2"
 
-// LeastLoaded sends each request to the backend with the least work outstanding. TODO(week 1): see TODO.md.
-type LeastLoaded struct{}
+	"github.com/brandonviaje/bvLLM/internal/backend"
+)
 
-// NewLeastLoaded returns a least-loaded policy.
+// LeastLoaded sends each request to the backend with the least work outstanding
+type LeastLoaded struct {
+}
+
+// NewLeastLoaded returns a least-loaded policy
 func NewLeastLoaded() (*LeastLoaded, error) {
-	return nil, notImplemented("least-loaded", "internal/policy/leastloaded.go")
+	return &LeastLoaded{}, nil
 }
 
 func (p *LeastLoaded) Name() string { return "least-loaded" }
 
 func (p *LeastLoaded) Pick(req *Request, backends []*backend.Backend) *backend.Backend {
-	return nil // TODO(week 1)
+
+	var ties []*backend.Backend
+	currMin := int64(math.MaxInt64)
+
+	for _, value := range backends {
+
+		n := value.InFlight()
+
+		// check if n is tied w currMin, add to arr
+		if n == currMin {
+			ties = append(ties, value)
+		} else if n < currMin { // if new min, reset ties arr, set currMin
+			currMin = n
+			ties = ties[:0]
+			ties = append(ties, value)
+		}
+	}
+	return ties[rand.IntN(len(ties))] // choose random backend from arr
 }
 
 func (p *LeastLoaded) Observe(*Request, *backend.Backend, *Result) {}
