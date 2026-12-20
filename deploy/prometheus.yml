@@ -1,0 +1,12 @@
+global:
+  scrape_interval: 2s
+
+scrape_configs:
+  - job_name: bvllm
+    static_configs:
+      - targets: ["localhost:8080"]
+
+  # llama-server serves /metrics with --metrics; fakellm has none, so these show as down while you use it.
+  - job_name: llama
+    static_configs:
+      - targets: ["localhost:9001", "localhost:9002", "localhost:9003"]

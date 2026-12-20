@@ -1,0 +1,6 @@
+bin/
+models/
+logs/
+bench/results/
+*.part
+TODO.md
