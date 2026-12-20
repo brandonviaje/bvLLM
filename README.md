@@ -1,5 +1,7 @@
 # bvLLM
 
+![CI](https://github.com/brandonviaje/bvLLM/actions/workflows/ci.yml/badge.svg)
+
 **A KV-cache-aware LLM inference router in Go.** bvLLM sends each prompt to the model replica that has already seen most of it, so that replica can skip recomputing what's in its cache.
 
 ## Why
