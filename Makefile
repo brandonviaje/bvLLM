@@ -6,8 +6,9 @@ DURATION ?= 60s
 POLICIES ?= round-robin least-loaded
 RATES    ?= 0.5 1 1.5 2
 SWEEP_DURATION ?= 180s
+SUMMARY  ?= $(lastword $(sort $(wildcard bench/results/sweep-*/summary.csv)))
 
-.PHONY: help build test race vet fmt fake router bench sweep model llama up down clean
+.PHONY: help build test race vet fmt fake router bench sweep plot model llama up down clean
 
 help: ## list the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-7s %s\n", $$1, $$2}'
@@ -41,6 +42,12 @@ bench: build ## send multi-turn chat traffic through bvLLM (RATE, DURATION), sav
 
 sweep: build ## benchmark every policy at several rates (POLICIES, RATES, SWEEP_DURATION), restarting servers each run
 	POLICIES="$(POLICIES)" RATES="$(RATES)" DURATION="$(SWEEP_DURATION)" ./scripts/bench-sweep.sh
+
+plot: ## chart p50/p99 TTFT vs rate from the latest sweep (SUMMARY=path/to/summary.csv) into docs/images/
+	@test -n "$(SUMMARY)" || { echo "no sweep found: run make sweep first"; exit 1; }
+	@mkdir -p docs/images
+	$(GO) run ./cmd/benchplot -in $(SUMMARY) -theme light -out docs/images/ttft-vs-rate-light.svg
+	$(GO) run ./cmd/benchplot -in $(SUMMARY) -theme dark -out docs/images/ttft-vs-rate-dark.svg
 
 model: ## download the default model into models/
 	./scripts/download-model.sh
