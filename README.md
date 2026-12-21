@@ -62,13 +62,15 @@ Dashed boxes are stubs. [docs/architecture.md](docs/architecture.md) explains wh
 |---|---|---|
 | OpenAI-compatible streaming proxy | `internal/proxy` | done |
 | Round-robin policy | `internal/policy/roundrobin.go` | done (use it as a template) |
-| Least-loaded and sticky-session policies | `internal/policy` | **week 1** |
+| Least-loaded policy: fewest queued prefill tokens, then fewest in flight | `internal/policy/leastloaded.go` | done |
+| Sticky-session policy | `internal/policy/sticky.go` | **week 1** |
 | Prefix index: chained block hashes + per-backend LRU | `internal/index` | **week 2** (spec tests included) |
 | Predicted-TTFT policy | `internal/policy/predicted.go` | **week 2** |
 | Shared-prefix and RAG workloads | `internal/workload` | **week 2** |
 | Batch planner for running an LLM over a table | `internal/batch` | **week 3** |
 | Simulated backends with prefix caches | `cmd/fakellm`, `internal/fakellm` | done |
 | Open-loop load generator | `cmd/loadgen` | done (multi-turn chat workload) |
+| Benchmark sweep and chart | `scripts/bench-sweep.sh`, `cmd/benchplot` | done (`make sweep`, `make plot`) |
 | Prometheus metrics | `internal/metrics` | done (Grafana dashboard is week 3) |
 
 ## How to Run: no GPU, no model
@@ -115,7 +117,7 @@ Then run `LLAMA_SERVER=~/llama.cpp/build/bin/llama-server NGL=99 make llama`.
 
 **Week 1: baselines**
 - [x] Streaming proxy, round-robin, fakellm, loadgen, metrics
-- [ ] `least-loaded` policy: `internal/policy/leastloaded.go`
+- [x] `least-loaded` policy: `internal/policy/leastloaded.go`
 - [ ] `sticky` policy with rendezvous hashing: `internal/policy/sticky.go`
 - [ ] Baseline numbers for all three, on fakellm and on llama.cpp
 
@@ -144,9 +146,34 @@ Then run `LLAMA_SERVER=~/llama.cpp/build/bin/llama-server NGL=99 make llama`.
 
 ## Results
 
+Round-robin vs. least-loaded on fakellm: 3 replicas, multi-turn chat (6 turns per session, 500-token shared system prompt), 180 s per run, the same seed for every policy, and fresh servers before every run. Reproduce with `make sweep && make plot`.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ttft-vs-rate-dark.svg">
+  <img alt="p50 and p99 time to first token vs. request rate for round-robin and least-loaded" src="docs/images/ttft-vs-rate-light.svg">
+</picture>
+
+| Sessions/s | Policy | TTFT p50 | TTFT p99 | Prompt tokens reused |
+|---|---|---|---|---|
+| 0.5 | round-robin | 182 ms | 662 ms | 77.2% |
+| 0.5 | least-loaded | 179 ms | 660 ms | 78.9% |
+| 1 | round-robin | 183 ms | 782 ms | 77.8% |
+| 1 | least-loaded | 182 ms | 678 ms | 77.8% |
+| 1.5 | round-robin | 307 ms | 1,287 ms | 76.1% |
+| 1.5 | least-loaded | **245 ms** | **1,025 ms** | 76.6% |
+| 2 | round-robin | 3,543 ms | 23,381 ms | 65.7% |
+| 2 | least-loaded | 6,749 ms | 15,313 ms | 63.6% |
+
+Both policies see identical requests, so runs are compared request by request, with a bootstrap 95% interval deciding what's bigger than noise.
+
+- **0.5/s: no difference.** Servers are rarely busy, so where a request goes doesn't matter.
+- **1/s: probably better.** p99 is 13% lower, but the interval still includes zero.
+- **1.5/s: least-loaded wins.** p50 and p99 are both 20% lower, well outside the noise.
+- **2/s: both are overloaded.** The traffic needs roughly 660k-700k uncached prompt tokens prefilled, more than 3 replicas at 1,000 tokens/s can keep up with, so TTFT climbs for the whole run. Round-robin splits requests evenly but not work: one replica happened to get 22% less prefill (more cache hits) and stayed fast, while the other two reached 24 s. That fast replica is why round-robin's median looks better. Least-loaded spreads the work evenly, so every replica is equally slow and p99 is 35% lower. Mean TTFT is the same for both: rerouting can't fix overload, only doing less work can. Both reuse just 64-66% of prompt tokens here, which is the case for cache-aware routing.
 
 ## Reading
 
+- Sam Rose, [*Load Balancing*](https://samwho.dev/load-balancing/): interactive intro to round-robin, least-connections and other load-balancing strategies
 - Zheng et al., *SGLang: Efficient Execution of Structured Language Model Programs* (RadixAttention)
 - NVIDIA Dynamo documentation: KV-cache-aware routing
 - *Preble: Efficient Distributed Prompt Scheduling for LLM Serving*, and *Mooncake: A KVCache-centric Disaggregated Architecture for LLM Serving*
