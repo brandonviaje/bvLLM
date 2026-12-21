@@ -39,5 +39,3 @@ func TestNewRejectsUnknownPolicy(t *testing.T) {
 		t.Fatal("want an error for an unknown policy")
 	}
 }
-
-// TODO(week 1): add table-driven tests for least-loaded and sticky here (see TODO.md).

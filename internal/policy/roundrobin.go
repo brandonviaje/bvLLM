@@ -17,7 +17,7 @@ func NewRoundRobin() *RoundRobin { return &RoundRobin{} }
 func (p *RoundRobin) Name() string { return "round-robin" }
 
 func (p *RoundRobin) Pick(_ *Request, backends []*backend.Backend) *backend.Backend {
-	// Add returns the new value; subtract 1 so the first request goes to backend 0.
+	// add returns the new value, subtract 1 so the first request goes to backend 0.
 	i := p.next.Add(1) - 1
 	return backends[i%uint64(len(backends))]
 }
