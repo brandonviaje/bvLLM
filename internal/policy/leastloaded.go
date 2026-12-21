@@ -7,7 +7,7 @@ import (
 	"github.com/brandonviaje/bvLLM/internal/backend"
 )
 
-// LeastLoaded sends each request to the backend with the least work outstanding
+// LeastLoaded picks backend w the fewest queued prefill tokens, then the fewest requests in flight
 type LeastLoaded struct {
 }
 
@@ -21,22 +21,25 @@ func (p *LeastLoaded) Name() string { return "least-loaded" }
 func (p *LeastLoaded) Pick(req *Request, backends []*backend.Backend) *backend.Backend {
 
 	var ties []*backend.Backend
-	currMin := int64(math.MaxInt64)
+	minTokens := int64(math.MaxInt64)
+	minInFlight := int64(math.MaxInt64)
 
-	for _, value := range backends {
+	for _, b := range backends {
 
-		n := value.InFlight()
+		tokens := b.QueuedPrefillTokens()
+		inFlight := b.InFlight()
 
-		// check if n is tied w currMin, add to arr
-		if n == currMin {
-			ties = append(ties, value)
-		} else if n < currMin { // if new min, reset ties arr, set currMin
-			currMin = n
+		// strictly better than the best so far: start new tie group
+		if tokens < minTokens || (tokens == minTokens && inFlight < minInFlight) {
+			minTokens, minInFlight = tokens, inFlight
 			ties = ties[:0]
-			ties = append(ties, value)
+			ties = append(ties, b)
+		} else if tokens == minTokens && inFlight == minInFlight {
+			// equal on both signals: tie
+			ties = append(ties, b)
 		}
 	}
-	return ties[rand.IntN(len(ties))] // choose random backend from arr
+	return ties[rand.IntN(len(ties))] // select random backend from ties
 }
 
 func (p *LeastLoaded) Observe(*Request, *backend.Backend, *Result) {}
