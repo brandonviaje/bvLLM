@@ -3,8 +3,11 @@ GO       ?= go
 POLICY   ?= round-robin
 RATE     ?= 0.5
 DURATION ?= 60s
+POLICIES ?= round-robin least-loaded
+RATES    ?= 0.5 1 1.5 2
+SWEEP_DURATION ?= 180s
 
-.PHONY: help build test race vet fmt fake router bench model llama up down clean
+.PHONY: help build test race vet fmt fake router bench sweep model llama up down clean
 
 help: ## list the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-7s %s\n", $$1, $$2}'
@@ -35,6 +38,9 @@ bench: build ## send multi-turn chat traffic through bvLLM (RATE, DURATION), sav
 	@mkdir -p bench/results
 	./bin/loadgen -rate $(RATE) -duration $(DURATION) \
 		-out bench/results/$(POLICY)-rate$(RATE)-$$(date +%Y%m%d-%H%M%S).csv
+
+sweep: build ## benchmark every policy at several rates (POLICIES, RATES, SWEEP_DURATION), restarting servers each run
+	POLICIES="$(POLICIES)" RATES="$(RATES)" DURATION="$(SWEEP_DURATION)" ./scripts/bench-sweep.sh
 
 model: ## download the default model into models/
 	./scripts/download-model.sh

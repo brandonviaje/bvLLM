@@ -79,6 +79,7 @@ Run each command in its own terminal:
 make fake                  # 3 simulated backends on :9001-9003
 make router                # bvLLM on :8080, round-robin
 make bench DURATION=30s    # multi-turn chat traffic: prints a summary, saves a CSV
+make sweep                 # every policy at several rates, fresh servers each run (stop the three above first)
 ```
 
 `fakellm` models what matters for routing. Prefill runs one request at a time and costs time per uncached token. Decode runs in parallel. Each replica keeps a limited cache of recent conversations. Its flags (`-prefill-tps`, `-decode-tps`, `-slots`, `-cache-entries`) change those numbers.
