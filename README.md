@@ -174,6 +174,7 @@ Both policies see identical requests, so runs are compared request by request, w
 ## Reading
 
 - Sam Rose, [*Load Balancing*](https://samwho.dev/load-balancing/): interactive intro to round-robin, least-connections and other load-balancing strategies
+- Sam Rose, [*Rendezvous Hashing*](https://randorithms.com/2020/12/26/rendezvous-hashing.html): Introduction to rendezvous hashing and consistent request assignment.
 - Zheng et al., *SGLang: Efficient Execution of Structured Language Model Programs* (RadixAttention)
 - NVIDIA Dynamo documentation: KV-cache-aware routing
 - *Preble: Efficient Distributed Prompt Scheduling for LLM Serving*, and *Mooncake: A KVCache-centric Disaggregated Architecture for LLM Serving*
