@@ -38,7 +38,6 @@ func (p *PredictedTTFT) Pick(req *Request, backends []*backend.Backend) *backend
 	var ties []*backend.Backend
 
 	for _, b := range backends {
-
 		cached := min(matched[b.Name]*index.BlockSize/4, req.PromptTokens) // cap cached tokens at total prompt tokens (prevents negative uncached vals)
 		uncached := int64(req.PromptTokens - cached)                       // # of tokens still needin to be processed
 
