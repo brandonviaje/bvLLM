@@ -63,9 +63,9 @@ Dashed boxes are stubs. [docs/architecture.md](docs/architecture.md) explains wh
 | OpenAI-compatible streaming proxy | `internal/proxy` | done |
 | Round-robin policy | `internal/policy/roundrobin.go` | done (use it as a template) |
 | Least-loaded policy: fewest queued prefill tokens, then fewest in flight | `internal/policy/leastloaded.go` | done |
-| Sticky-session policy | `internal/policy/sticky.go` | **week 1** |
-| Prefix index: chained block hashes + per-backend LRU | `internal/index` | **week 2** (spec tests included) |
-| Predicted-TTFT policy | `internal/policy/predicted.go` | **week 2** |
+| Sticky-session policy | `internal/policy/sticky.go` | done |
+| Prefix index: chained block hashes + per-backend LRU | `internal/index` | done |
+| Predicted-TTFT policy | `internal/policy/predicted.go` | done |
 | Shared-prefix and RAG workloads | `internal/workload` | **week 2** |
 | Batch planner for running an LLM over a table | `internal/batch` | **week 3** |
 | Simulated backends with prefix caches | `cmd/fakellm`, `internal/fakellm` | done |
@@ -123,7 +123,7 @@ Then run `LLAMA_SERVER=~/llama.cpp/build/bin/llama-server NGL=99 make llama`.
 
 **Week 2: the smart router**
 - [x] Prefix index: set `started = true` in `internal/index/index_test.go`, then make `go test -race ./internal/index` pass
-- [ ] `predicted-ttft` policy: `internal/policy/predicted.go`
+- [x] `predicted-ttft` policy: `internal/policy/predicted.go`
 - [ ] `shared-prefix` and `rag` workloads: where sticky sessions lose
 - [ ] Plots: TTFT distribution per policy; p99 TTFT as request rate rises
 
