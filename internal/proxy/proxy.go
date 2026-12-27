@@ -89,7 +89,7 @@ func (p *Proxy) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		SessionID:     r.Header.Get("X-Session-ID"),
 		Prompt:        prompt,
 		PromptTokens:  tokens,
-		PrefillTokens: tokens, 
+		PrefillTokens: tokens,
 	}
 	b := p.policy.Pick(preq, p.backends)
 	if b == nil {
