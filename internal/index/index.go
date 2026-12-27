@@ -2,8 +2,11 @@
 package index
 
 import (
+	"container/list"
 	"encoding/binary"
 	"hash/fnv"
+	"slices"
+	"sync"
 )
 
 // BlockSize is the number of prompt bytes per block. 64 bytes is about 16 tokens, vLLM's default block size.
@@ -30,19 +33,38 @@ func BlockHashes(prompt string) []uint64 {
 	return hashes
 }
 
+type lru struct {
+	order *list.List
+	elems map[uint64]*list.Element
+}
+
 // Index tracks which backends hold which blocks, with an LRU per backend.
 type Index struct {
+	mu       sync.RWMutex
 	capacity int                            // most blocks remembered per backend
 	holders  map[uint64]map[string]struct{} // block hash -> names of backends holding it
+	lrus     map[string]*lru
 }
 
 // New returns an empty Index that holds up to capacity blocks per backend (KV cache tokens ÷ 16).
 func New(capacity int) *Index {
-	return &Index{capacity: capacity, holders: make(map[uint64]map[string]struct{})}
+	// catch if someone makes index with negative capacity
+	if capacity < 0 {
+		capacity = 0
+	}
+
+	return &Index{
+		capacity: capacity,
+		holders:  make(map[uint64]map[string]struct{}),
+		lrus:     make(map[string]*lru),
+	}
 }
 
 // Match reports how many leading blocks of hashes each backend holds; a hit needs an unbroken prefix.
 func (ix *Index) Match(hashes []uint64) map[string]int {
+	ix.mu.RLock()
+	defer ix.mu.RUnlock()
+
 	result := make(map[string]int)
 
 	for i, h := range hashes {
@@ -62,14 +84,57 @@ func (ix *Index) Match(hashes []uint64) map[string]int {
 
 // Insert marks hashes as held by backend, touching them last to first so prefix heads are evicted last.
 func (ix *Index) Insert(backend string, hashes []uint64) {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
 
-	// loop over hashes
-	for _, h := range hashes {
-		set := ix.holders[h]
-		if set == nil {
-			set = make(map[string]struct{})
-			ix.holders[h] = set
+	l := ix.lrus[backend] // get backends LRU
+
+	// create LRU for this backend if not found
+	if l == nil {
+		l = &lru{
+			order: list.New(),
+			elems: make(map[uint64]*list.Element),
 		}
-		set[backend] = struct{}{}
+		ix.lrus[backend] = l
+	}
+
+	for _, h := range slices.Backward(hashes) {
+
+		// check whether hash exists
+		if elem, exists := l.elems[h]; exists {
+			l.order.MoveToFront(elem)
+		} else {
+			// add new hash to LRU
+			elem := l.order.PushFront(h)
+			l.elems[h] = elem
+
+			// add backend to hash holder set
+			set := ix.holders[h]
+
+			if set == nil {
+				set = make(map[string]struct{})
+				ix.holders[h] = set
+			}
+
+			set[backend] = struct{}{}
+		}
+	}
+
+	// evict LRU blocks if over capacity
+	for l.order.Len() > ix.capacity {
+		oldest := l.order.Back()
+		oldHash := oldest.Value.(uint64)
+
+		l.order.Remove(oldest)
+		delete(l.elems, oldHash)
+
+		// remove this backend from holder set
+		set := ix.holders[oldHash]
+		delete(set, backend)
+
+		// remove empty holder sets
+		if len(set) == 0 {
+			delete(ix.holders, oldHash)
+		}
 	}
 }
