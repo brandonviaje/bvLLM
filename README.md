@@ -118,11 +118,11 @@ Then run `LLAMA_SERVER=~/llama.cpp/build/bin/llama-server NGL=99 make llama`.
 **Week 1: baselines**
 - [x] Streaming proxy, round-robin, fakellm, loadgen, metrics
 - [x] `least-loaded` policy: `internal/policy/leastloaded.go`
-- [ ] `sticky` policy with rendezvous hashing: `internal/policy/sticky.go`
-- [ ] Baseline numbers for all three, on fakellm and on llama.cpp
+- [x] `sticky` policy with rendezvous hashing: `internal/policy/sticky.go`
+- [x] Baseline numbers for all three, on fakellm and on llama.cpp
 
 **Week 2: the smart router**
-- [ ] Prefix index: set `started = true` in `internal/index/index_test.go`, then make `go test -race ./internal/index` pass
+- [x] Prefix index: set `started = true` in `internal/index/index_test.go`, then make `go test -race ./internal/index` pass
 - [ ] `predicted-ttft` policy: `internal/policy/predicted.go`
 - [ ] `shared-prefix` and `rag` workloads: where sticky sessions lose
 - [ ] Plots: TTFT distribution per policy; p99 TTFT as request rate rises
