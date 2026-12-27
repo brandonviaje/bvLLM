@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/brandonviaje/bvLLM/internal/backend"
 	"github.com/brandonviaje/bvLLM/internal/index"
+	"github.com/brandonviaje/bvLLM/internal/openai"
 )
 
 // longPrompt is 62 full blocks (992 cached tokens when fully held). its requests claim 1000 tokens.
@@ -191,5 +193,49 @@ func TestNewBuildsPredictedTTFT(t *testing.T) {
 	}
 	if p.Name() != "predicted-ttft" {
 		t.Errorf("Name() = %q, want predicted-ttft", p.Name())
+	}
+}
+
+func TestPredictedPickSetsPrefillTokens(t *testing.T) {
+	cases := []struct {
+		name  string
+		loads []load
+		held  string // the prefix backend 1 already holds
+		want  int    // PrefillTokens after Pick: what the chosen backend still has to compute
+	}{
+		{"idle holder of the whole prompt: only the uncached tail", []load{{}, {}, {}}, longPrompt, longPromptTokens - 992},
+		{"idle holder of part of it: the rest of the prompt", []load{{}, {}, {}}, longPrompt[:3000], longPromptTokens - 736},
+		{"busy holder skipped: a cold backend computes everything", []load{{}, {prefill: []int{3000}}, {}}, longPrompt, longPromptTokens},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPredicted(t)
+			bs := backendsWithLoad(t, tc.loads...)
+			p.ix.Insert(bs[1].Name, index.BlockHashes(tc.held))
+			// the proxy starts PrefillTokens at the whole prompt before calling Pick
+			req := &Request{Prompt: longPrompt, PromptTokens: longPromptTokens, PrefillTokens: longPromptTokens}
+			got := p.Pick(req, bs)
+			if req.PrefillTokens != tc.want {
+				t.Fatalf("picked %s, PrefillTokens = %d, want %d", got.Name, req.PrefillTokens, tc.want)
+			}
+		})
+	}
+}
+
+// The bug the first benchmark found: queueing whole prompts made a burst on a held prefix spill onto cold backends.
+func TestPredictedBurstOnHeldPrefixStaysOnHolder(t *testing.T) {
+	p := newPredicted(t)
+	bs := testBackends(t, 3)
+	p.ix.Insert(bs[1].Name, index.BlockHashes(longPrompt))
+	for i := range 5 {
+		prompt := longPrompt + fmt.Sprintf(" question %d", i) // the same 62-block prefix with a different short tail
+		tokens := openai.EstimateTokens(prompt)
+		req := &Request{Prompt: prompt, PromptTokens: tokens, PrefillTokens: tokens}
+		got := p.Pick(req, bs)
+		if got != bs[1] {
+			t.Fatalf("request %d went to %s with %d tokens queued on the holder, want the holder %s", i, got.Name, bs[1].QueuedPrefillTokens(), bs[1].Name)
+		}
+		// queue it the way the proxy does, with no first token yet, so the burst piles up
+		got.Begin(req.PrefillTokens)
 	}
 }
