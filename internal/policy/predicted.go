@@ -3,27 +3,32 @@ package policy
 import (
 	"math"
 	"math/rand/v2"
+	"sync"
 
 	"github.com/brandonviaje/bvLLM/internal/backend"
 	"github.com/brandonviaje/bvLLM/internal/index"
 )
 
-// PredictedTTFT picks the backend with the lowest predicted time to first token. TODO(week 2): see TODO.md.
+const defaultCostMs = 1.0
+
+// PredictedTTFT picks the backend with lowest predicted TTFT
 type PredictedTTFT struct {
-	ix     *index.Index
-	costMs float64
+	mu    sync.Mutex         // mutex
+	ix    *index.Index       // index
+	costs map[string]float64 // backend name -> learned ms per uncached token
 }
 
-// NewPredictedTTFT returns a predicted-TTFT policy
+// NewPredictedTTFT returns a predicted TTFT policy
 func NewPredictedTTFT() (*PredictedTTFT, error) {
 	return &PredictedTTFT{
-		ix:     index.New(2000),
-		costMs: 1.0,
+		ix:    index.New(2000),
+		costs: make(map[string]float64),
 	}, nil
 }
 
 func (p *PredictedTTFT) Name() string { return "predicted-ttft" }
 
+// Pick selects the backend with the lowest predicted TTFT
 func (p *PredictedTTFT) Pick(req *Request, backends []*backend.Backend) *backend.Backend {
 	hashes := index.BlockHashes(req.Prompt) // compute chained hashes for each full prompt block
 	matched := p.ix.Match(hashes)           // how many leading blocks each backend already has cached
@@ -37,10 +42,20 @@ func (p *PredictedTTFT) Pick(req *Request, backends []*backend.Backend) *backend
 		cached := min(matched[b.Name]*index.BlockSize/4, req.PromptTokens) // cap cached tokens at total prompt tokens (prevents negative uncached vals)
 		uncached := int64(req.PromptTokens - cached)                       // # of tokens still needin to be processed
 
-		// predict TTFT: (queued prefill tokens + uncached prompt tokens) * estimated processing cost per token
-		predicted := float64(b.QueuedPrefillTokens()+uncached) * p.costMs
+		// get this backends learned processing cost
+		p.mu.Lock()
+		cost, ok := p.costs[b.Name]
+		p.mu.Unlock()
 
-		// new minimum: start fresh tie group
+		// use default estimate until enough observations are available
+		if !ok {
+			cost = defaultCostMs
+		}
+
+		// predict TTFT: (queued prefill tokens + uncached prompt tokens) * estimated processing cost per token
+		predicted := float64(b.QueuedPrefillTokens()+uncached) * cost
+
+		// new lowest predicted TTFT: start fresh tie group
 		if predicted < lowest {
 			lowest = predicted
 			ties = append(ties[:0], b)
@@ -55,6 +70,25 @@ func (p *PredictedTTFT) Pick(req *Request, backends []*backend.Backend) *backend
 	return best
 }
 
+// Observe updates backends estimated processing cost using prefill performance
 func (p *PredictedTTFT) Observe(req *Request, chosen *backend.Backend, res *Result) {
-	// TODO(week 2)
+	uncached := res.PromptTokens - res.CachedTokens
+
+	// skip observations w invalid cache counts, negative prefill time or no uncached tokens
+	if res.CachedTokens < 0 || res.PrefillMs <= 0 || uncached <= 0 {
+		return // backend didn't report enough to learn from
+	}
+
+	sample := res.PrefillMs / float64(uncached) // get observed milliseconds per uncached prompt token
+
+	// update the backend's learned cost using an exponential moving avg
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	cost, ok := p.costs[chosen.Name]
+
+	if !ok {
+		cost = defaultCostMs
+	}
+
+	p.costs[chosen.Name] = 0.9*cost + 0.1*sample // weigh prev estimate at 90% and new observation at 10% to smooth out fluctuations between individual requests
 }
