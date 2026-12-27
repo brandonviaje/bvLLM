@@ -12,9 +12,10 @@ import (
 
 // Request is what a policy knows about a request when it picks a backend.
 type Request struct {
-	SessionID    string // from the X-Session-ID header; empty if the client didn't send one
-	Prompt       string // the rendered prompt: the text the backend will prefix-cache
-	PromptTokens int    // estimated prompt length in tokens
+	SessionID     string // from the X-Session-ID header; empty if the client didn't send one
+	Prompt        string // the rendered prompt: the text the backend will prefix-cache
+	PromptTokens  int    // estimated prompt length in tokens
+	PrefillTokens int    // tokens the backend is expected to compute. starts at PromptTokens, cache-aware policies lower it in Pick
 }
 
 // Result is what happened to a request, reported to the policy after it finishes.

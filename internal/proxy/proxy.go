@@ -84,10 +84,12 @@ func (p *Proxy) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	prompt := openai.RenderPrompt(req.Messages)
+	tokens := openai.EstimateTokens(prompt)
 	preq := &policy.Request{
-		SessionID:    r.Header.Get("X-Session-ID"),
-		Prompt:       prompt,
-		PromptTokens: openai.EstimateTokens(prompt),
+		SessionID:     r.Header.Get("X-Session-ID"),
+		Prompt:        prompt,
+		PromptTokens:  tokens,
+		PrefillTokens: tokens, 
 	}
 	b := p.policy.Pick(preq, p.backends)
 	if b == nil {
@@ -95,7 +97,7 @@ func (p *Proxy) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res := p.forward(r.Context(), w, b, body, req.Stream, preq.PromptTokens, start)
+	res := p.forward(r.Context(), w, b, body, req.Stream, preq.PrefillTokens, start)
 	p.policy.Observe(preq, b, res)
 	p.record(b, res)
 	p.logger.Debug("request",
@@ -104,9 +106,9 @@ func (p *Proxy) chatCompletions(w http.ResponseWriter, r *http.Request) {
 }
 
 // forward sends the request to b, relays the response to w, and reports what happened.
-func (p *Proxy) forward(ctx context.Context, w http.ResponseWriter, b *backend.Backend, body []byte, stream bool, promptTokens int, start time.Time) *policy.Result {
+func (p *Proxy) forward(ctx context.Context, w http.ResponseWriter, b *backend.Backend, body []byte, stream bool, prefillTokens int, start time.Time) *policy.Result {
 	res := &policy.Result{CachedTokens: -1}
-	ticket := b.Begin(promptTokens)
+	ticket := b.Begin(prefillTokens)
 	inflight := p.metrics.InFlight.WithLabelValues(b.Name)
 	inflight.Inc()
 	defer func() {

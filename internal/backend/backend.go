@@ -53,14 +53,14 @@ func ParseList(list string) ([]*Backend, error) {
 // number of requests this backend is working on.
 func (b *Backend) InFlight() int64 { return b.inFlight.Load() }
 
-// number of prompt tokens sent to this backend that haven't produced a first token yet
+// number of prompt tokens this backend is expected to compute for requests that haven't produced a first token yet
 func (b *Backend) QueuedPrefillTokens() int64 { return b.queuedPrefill.Load() }
 
-// records that a request with promptTokens is being sent to this backend. report its progress through returned Ticket
-func (b *Backend) Begin(promptTokens int) *Ticket {
+// records that a request expected to compute prefillTokens is being sent to this backend. report its progress through returned Ticket
+func (b *Backend) Begin(prefillTokens int) *Ticket {
 	b.inFlight.Add(1)
-	b.queuedPrefill.Add(int64(promptTokens))
-	return &Ticket{b: b, tokens: int64(promptTokens)}
+	b.queuedPrefill.Add(int64(prefillTokens))
+	return &Ticket{b: b, tokens: int64(prefillTokens)}
 }
 
 // tracks one request's share of its backend's counters. only the goroutine handling that request uses it, so needs no locking

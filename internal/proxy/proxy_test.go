@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/brandonviaje/bvLLM/internal/backend"
@@ -133,5 +134,63 @@ func TestBackendDownIsBadGateway(t *testing.T) {
 	front, _ := newFront(t, dead.URL)
 	if resp, _ := post(t, front.URL, `{"messages":[{"role":"user","content":"hi"}]}`); resp.StatusCode != http.StatusBadGateway {
 		t.Errorf("status %d, want 502", resp.StatusCode)
+	}
+}
+
+// prefillSetter is round-robin that sets PrefillTokens in Pick, as a cache-aware policy does; -1 leaves it alone.
+type prefillSetter struct {
+	*policy.RoundRobin
+	set          int
+	promptTokens int // the proxy's estimate of the whole prompt, as Pick saw it
+}
+
+func (s *prefillSetter) Pick(req *policy.Request, bs []*backend.Backend) *backend.Backend {
+	s.promptTokens = req.PromptTokens
+	if s.set >= 0 {
+		req.PrefillTokens = s.set
+	}
+	return s.RoundRobin.Pick(req, bs)
+}
+
+func TestQueueCountsPrefillTokens(t *testing.T) {
+	cases := []struct {
+		name string
+		set  int // what the policy sets PrefillTokens to; -1 leaves it alone
+	}{
+		{"policy leaves it: the whole prompt is queued", -1},
+		{"policy lowers it: only that much is queued", 3},
+		{"fully cached: nothing is queued", 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var bs []*backend.Backend
+			var queued atomic.Int64
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				queued.Store(bs[0].QueuedPrefillTokens()) // the proxy has called Begin, and no first token has arrived yet
+				w.Header().Set("Content-Type", "application/json")
+				io.WriteString(w, `{"choices":[{"message":{"content":"hi"}}],"timings":{"cache_n":7,"prompt_n":3}}`)
+			}))
+			t.Cleanup(srv.Close)
+			var err error
+			if bs, err = backend.ParseList(srv.URL); err != nil {
+				t.Fatal(err)
+			}
+			pol := &prefillSetter{RoundRobin: policy.NewRoundRobin(), set: tc.set}
+			front := httptest.NewServer(New(bs, pol, metrics.New(pol.Name()), slog.New(slog.NewTextHandler(io.Discard, nil))).Handler())
+			t.Cleanup(front.Close)
+
+			post(t, front.URL, `{"messages":[{"role":"user","content":"tell me something about prefix caches"}]}`)
+
+			want := int64(tc.set)
+			if tc.set < 0 {
+				want = int64(pol.promptTokens)
+			}
+			if got := queued.Load(); got != want {
+				t.Errorf("backend had %d prefill tokens queued during the request, want %d", got, want)
+			}
+			if got := bs[0].QueuedPrefillTokens(); got != 0 {
+				t.Errorf("%d prefill tokens still queued after the reply, want 0", got)
+			}
+		})
 	}
 }

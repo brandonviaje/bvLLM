@@ -38,8 +38,8 @@ func (p *PredictedTTFT) Pick(req *Request, backends []*backend.Backend) *backend
 	var ties []*backend.Backend
 
 	for _, b := range backends {
-		cached := min(matched[b.Name]*index.BlockSize/4, req.PromptTokens) // cap cached tokens at total prompt tokens (prevents negative uncached vals)
-		uncached := int64(req.PromptTokens - cached)                       // # of tokens still needin to be processed
+		cached := cachedTokens(req, matched, b.Name) // tokens of this prompt that b probably holds
+		uncached := int64(req.PromptTokens - cached) // # of tokens still needin to be processed
 
 		// get this backends learned processing cost
 		p.mu.Lock()
@@ -64,9 +64,18 @@ func (p *PredictedTTFT) Pick(req *Request, backends []*backend.Backend) *backend
 	}
 
 	best := ties[rand.IntN(len(ties))] // select random backend from those with lowest predicted TTFT
-	p.ix.Insert(best.Name, hashes)     // record prompt blocks as cached for future routing decisions
+
+	// queue only what best has to compute, so a backend holding the prefix doesn't look busier than it is
+	req.PrefillTokens = req.PromptTokens - cachedTokens(req, matched, best.Name)
+
+	p.ix.Insert(best.Name, hashes) // record prompt blocks as cached for future routing decisions
 
 	return best
+}
+
+// cachedTokens estimates how many of req's prompt tokens a backend holds: 16 per matched block, capped at the prompt size
+func cachedTokens(req *Request, matched map[string]int, name string) int {
+	return min(matched[name]*index.BlockSize/4, req.PromptTokens)
 }
 
 // Observe updates backends estimated processing cost using prefill performance
