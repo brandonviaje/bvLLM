@@ -1,0 +1,195 @@
+package policy
+
+import (
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/brandonviaje/bvLLM/internal/backend"
+	"github.com/brandonviaje/bvLLM/internal/index"
+)
+
+// longPrompt is 62 full blocks (992 cached tokens when fully held). its requests claim 1000 tokens.
+var longPrompt = strings.Repeat("x", 4000)
+
+const longPromptTokens = 1000
+
+func newPredicted(t *testing.T) *PredictedTTFT {
+	t.Helper()
+	p, err := NewPredictedTTFT()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestPredictedTradesCacheAgainstLoad(t *testing.T) {
+	cases := []struct {
+		name   string
+		loads  []load
+		holder int   // index of the backend that already holds longPrompt; -1 for none
+		want   []int // indexes of the backends Pick may return
+	}{
+		{"idle holder wins", []load{{}, {}, {}}, 1, []int{1}},
+		{"lightly busy holder still wins", []load{{}, {prefill: []int{500}}, {}}, 1, []int{1}},
+		{"busy holder loses to an idle cold backend", []load{{}, {prefill: []int{3000}}, {}}, 1, []int{0, 2}},
+		{"busy holder loses only to idle backends", []load{{prefill: []int{2000}}, {prefill: []int{3000}}, {}}, 1, []int{2}},
+		{"no holder: least queued work wins", []load{{prefill: []int{300}}, {}, {prefill: []int{100}}}, -1, []int{1}},
+		{"no holder, all idle: any backend", []load{{}, {}, {}}, -1, []int{0, 1, 2}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bs := backendsWithLoad(t, tc.loads...)
+			// Pick inserts into the index, so build a fresh policy each time to keep cases independent
+			for range 100 {
+				p := newPredicted(t)
+				if tc.holder >= 0 {
+					p.ix.Insert(bs[tc.holder].Name, index.BlockHashes(longPrompt))
+				}
+				got := slices.Index(bs, p.Pick(&Request{Prompt: longPrompt, PromptTokens: longPromptTokens}, bs))
+				if !slices.Contains(tc.want, got) {
+					t.Fatalf("picked backend %d, want one of %v", got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestPredictedPartialMatchBeatsNone(t *testing.T) {
+	p := newPredicted(t)
+	bs := testBackends(t, 3)
+	p.ix.Insert(bs[0].Name, index.BlockHashes(longPrompt[:1000])) // the first 15 blocks only
+	p.ix.Insert(bs[2].Name, index.BlockHashes(longPrompt[:3000])) // the first 46 blocks
+	if got := p.Pick(&Request{Prompt: longPrompt, PromptTokens: longPromptTokens}, bs); got != bs[2] {
+		t.Fatalf("picked %s, want %s with the longest cached prefix", got.Name, bs[2].Name)
+	}
+}
+
+func TestPredictedCapsCachedAtPromptSize(t *testing.T) {
+	p := newPredicted(t)
+	bs := backendsWithLoad(t, load{prefill: []int{12}}, load{})
+	prompt := strings.Repeat("s", index.BlockSize) // one block counts as 16 cached tokens, more than the prompt's 10
+	p.ix.Insert(bs[0].Name, index.BlockHashes(prompt))
+	// capped: holder 12 queued + 0 uncached = 12 vs idle 10; uncapped, the holder would score 12 - 6 = 6 and win
+	if got := p.Pick(&Request{Prompt: prompt, PromptTokens: 10}, bs); got != bs[1] {
+		t.Fatalf("picked %s, want %s: a holder can't save more tokens than the prompt has", got.Name, bs[1].Name)
+	}
+}
+
+// Relies on Insert happening in Pick: move it to Observe and a repeated prompt can land anywhere.
+func TestPredictedRepeatedPromptFollowsFirst(t *testing.T) {
+	p := newPredicted(t)
+	bs := testBackends(t, 3)
+	req := &Request{Prompt: longPrompt, PromptTokens: longPromptTokens}
+	first := p.Pick(req, bs)
+	for range 50 {
+		if got := p.Pick(req, bs); got != first {
+			t.Fatalf("repeat went to %s, want %s, which got the prompt first", got.Name, first.Name)
+		}
+	}
+}
+
+func TestPredictedSpreadsColdTiesEvenly(t *testing.T) {
+	p := newPredicted(t)
+	bs := testBackends(t, 3)
+	const picks = 3000
+	counts := map[*backend.Backend]int{}
+	for range picks {
+		// shorter than one block, so nothing is ever cached and every pick is a three-way tie
+		counts[p.Pick(&Request{Prompt: "hi", PromptTokens: 2}, bs)]++
+	}
+	// random picks don't split exactly, so allow ±20% around a fair share
+	fair := picks / len(bs)
+	for i, b := range bs {
+		if c := counts[b]; c < fair*8/10 || c > fair*12/10 {
+			t.Errorf("backend %d got %d of %d picks, want about %d", i, c, picks, fair)
+		}
+	}
+}
+
+func TestPredictedObserveLearnsSlowBackend(t *testing.T) {
+	p := newPredicted(t)
+	bs := testBackends(t, 3)
+	// backend 0 reports 2 ms per uncached token, twice the default
+	for range 30 {
+		p.Observe(&Request{}, bs[0], &Result{PromptTokens: 1000, CachedTokens: 0, PrefillMs: 2000})
+	}
+	for range 200 {
+		if got := p.Pick(&Request{Prompt: "hi", PromptTokens: 2}, bs); got == bs[0] {
+			t.Fatalf("picked %s, which has learned it is slower than the others", got.Name)
+		}
+	}
+}
+
+func TestPredictedObserveLearnsFastBackend(t *testing.T) {
+	p := newPredicted(t)
+	bs := backendsWithLoad(t, load{prefill: []int{1000}}, load{prefill: []int{700}}, load{prefill: []int{1000}})
+	// backend 2 reports 0.5 ms per uncached token, so its 1000 queued tokens cost 500 ms, less than backend 1's 700
+	for range 50 {
+		p.Observe(&Request{}, bs[2], &Result{PromptTokens: 1000, CachedTokens: 200, PrefillMs: 400})
+	}
+	if got := p.Pick(&Request{Prompt: "hi", PromptTokens: 2}, bs); got != bs[2] {
+		t.Fatalf("picked %s, want %s: it has more queued tokens but clears them twice as fast", got.Name, bs[2].Name)
+	}
+}
+
+func TestPredictedObserveIgnoresUnusableResults(t *testing.T) {
+	cases := []struct {
+		name string
+		res  Result
+	}{
+		{"cached tokens unknown", Result{PromptTokens: 1000, CachedTokens: -1, PrefillMs: 5000}},
+		{"no prefill time", Result{PromptTokens: 1000, CachedTokens: 0, PrefillMs: 0}},
+		{"everything cached", Result{PromptTokens: 1000, CachedTokens: 1000, PrefillMs: 5}},
+		{"more cached than prompt", Result{PromptTokens: 100, CachedTokens: 200, PrefillMs: 5}},
+		{"prompt size unknown", Result{PromptTokens: 0, CachedTokens: 0, PrefillMs: 5}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newPredicted(t)
+			bs := testBackends(t, 3)
+			for range 30 {
+				res := tc.res
+				p.Observe(&Request{}, bs[0], &res)
+			}
+			// if the bad result changed backend 0's cost, it would win or lose every tie instead of a third
+			counts := map[*backend.Backend]int{}
+			for range 900 {
+				counts[p.Pick(&Request{Prompt: "hi", PromptTokens: 2}, bs)]++
+			}
+			for i, b := range bs {
+				if c := counts[b]; c < 200 || c > 400 {
+					t.Errorf("backend %d got %d of 900 picks, want about 300: the result should have been ignored", i, c)
+				}
+			}
+		})
+	}
+}
+
+// Run with `go test -race ./internal/policy` to check the locking around costs and the index.
+func TestPredictedConcurrentUse(t *testing.T) {
+	p := newPredicted(t)
+	bs := testBackends(t, 3)
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Go(func() {
+			for i := range 200 {
+				req := &Request{Prompt: strings.Repeat(string(rune('a'+g)), 640), PromptTokens: 160}
+				b := p.Pick(req, bs)
+				p.Observe(req, b, &Result{PromptTokens: 160, CachedTokens: i % 100, PrefillMs: 80})
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func TestNewBuildsPredictedTTFT(t *testing.T) {
+	p, err := New("predicted-ttft")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Name() != "predicted-ttft" {
+		t.Errorf("Name() = %q, want predicted-ttft", p.Name())
+	}
+}
