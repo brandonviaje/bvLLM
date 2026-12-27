@@ -8,8 +8,7 @@ import (
 	"testing"
 )
 
-// Set started to true when you begin Week 2; until then these tests are skipped.
-const started = false
+const started = true
 
 func skipUntilStarted(t *testing.T) {
 	t.Helper()

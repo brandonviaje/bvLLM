@@ -1,12 +1,34 @@
 // Package index tracks which prompt prefixes each backend probably holds in its KV cache.
 package index
 
-// BlockSize is the number of prompt bytes per block; 64 bytes is about 16 tokens, vLLM's default block size.
+import (
+	"encoding/binary"
+	"hash/fnv"
+)
+
+// BlockSize is the number of prompt bytes per block. 64 bytes is about 16 tokens, vLLM's default block size.
 const BlockSize = 64
 
-// BlockHashes returns one chained hash per full block: hashes[i] = H(hashes[i-1], block i). TODO(week 2).
+// BlockHashes returns one chained hash per full block: hashes[i] = H(hashes[i-1], block i)
 func BlockHashes(prompt string) []uint64 {
-	return nil
+	n := len(prompt) / BlockSize // calculate full Block amt
+	hashes := make([]uint64, 0, n)
+
+	for i := range n {
+		block := prompt[i*BlockSize : (i+1)*BlockSize]
+		h := fnv.New64a()
+
+		if i > 0 {
+			var buf [8]byte
+			binary.LittleEndian.PutUint64(buf[:], hashes[i-1])
+			h.Write(buf[:])
+		}
+
+		h.Write([]byte(block))
+		hashes = append(hashes, h.Sum64())
+
+	}
+	return hashes
 }
 
 // Index tracks which backends hold which blocks, with an LRU per backend. TODO(week 2): see TODO.md.
