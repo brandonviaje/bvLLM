@@ -19,7 +19,6 @@ func NewSticky() (*Sticky, error) {
 func (p *Sticky) Name() string { return "sticky" }
 
 func (p *Sticky) Pick(req *Request, backends []*backend.Backend) *backend.Backend {
-
 	sessionID := req.SessionID
 	var bestBackend *backend.Backend
 	var score uint64
