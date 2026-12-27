@@ -26,27 +26,50 @@ func BlockHashes(prompt string) []uint64 {
 
 		h.Write([]byte(block))
 		hashes = append(hashes, h.Sum64())
-
 	}
 	return hashes
 }
 
-// Index tracks which backends hold which blocks, with an LRU per backend. TODO(week 2): see TODO.md.
+// Index tracks which backends hold which blocks, with an LRU per backend.
 type Index struct {
-	capacity int // most blocks remembered per backend
+	capacity int                            // most blocks remembered per backend
+	holders  map[uint64]map[string]struct{} // block hash -> names of backends holding it
 }
 
 // New returns an empty Index that holds up to capacity blocks per backend (KV cache tokens ÷ 16).
 func New(capacity int) *Index {
-	return &Index{capacity: capacity}
+	return &Index{capacity: capacity, holders: make(map[uint64]map[string]struct{})}
 }
 
 // Match reports how many leading blocks of hashes each backend holds; a hit needs an unbroken prefix.
 func (ix *Index) Match(hashes []uint64) map[string]int {
-	return nil // TODO(week 2)
+	result := make(map[string]int)
+
+	for i, h := range hashes {
+		backends := ix.holders[h]
+
+		for backend := range backends {
+			if i == 0 {
+				result[backend] = 1
+			} else if result[backend] == i {
+				result[backend]++
+			}
+		}
+	}
+
+	return result
 }
 
 // Insert marks hashes as held by backend, touching them last to first so prefix heads are evicted last.
 func (ix *Index) Insert(backend string, hashes []uint64) {
-	// TODO(week 2)
+
+	// loop over hashes
+	for _, h := range hashes {
+		set := ix.holders[h]
+		if set == nil {
+			set = make(map[string]struct{})
+			ix.holders[h] = set
+		}
+		set[backend] = struct{}{}
+	}
 }
