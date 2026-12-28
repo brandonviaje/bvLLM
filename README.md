@@ -56,7 +56,7 @@ flowchart LR
 
 Dashed boxes are stubs. [docs/architecture.md](docs/architecture.md) explains what each component does and how a request flows through them.
 
-## What's here
+## Components
 
 | Piece | Where | Status |
 |---|---|---|
