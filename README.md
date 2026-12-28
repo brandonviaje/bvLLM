@@ -61,7 +61,7 @@ Dashed boxes are stubs. [docs/architecture.md](docs/architecture.md) explains wh
 | Piece | Where | Status |
 |---|---|---|
 | OpenAI-compatible streaming proxy | `internal/proxy` | done |
-| Round-robin policy | `internal/policy/roundrobin.go` | done (use it as a template) |
+| Round-robin policy | `internal/policy/roundrobin.go` | done |
 | Least-loaded policy: fewest queued prefill tokens, then fewest in flight | `internal/policy/leastloaded.go` | done |
 | Sticky-session policy | `internal/policy/sticky.go` | done |
 | Prefix index: chained block hashes + per-backend LRU | `internal/index` | done |
@@ -69,9 +69,9 @@ Dashed boxes are stubs. [docs/architecture.md](docs/architecture.md) explains wh
 | Shared-prefix and RAG workloads | `internal/workload` | **week 2** |
 | Batch planner for running an LLM over a table | `internal/batch` | **week 3** |
 | Simulated backends with prefix caches | `cmd/fakellm`, `internal/fakellm` | done |
-| Open-loop load generator | `cmd/loadgen` | done (multi-turn chat workload) |
-| Benchmark sweep and chart | `scripts/bench-sweep.sh`, `cmd/benchplot` | done (`make sweep`, `make plot`) |
-| Prometheus metrics | `internal/metrics` | done (Grafana dashboard is week 3) |
+| Open-loop load generator | `cmd/loadgen` | done |
+| Benchmark sweep and chart | `scripts/bench-sweep.sh`, `cmd/benchplot` | done |
+| Prometheus metrics | `internal/metrics` | done |
 
 ## How to Run: no GPU, no model
 
