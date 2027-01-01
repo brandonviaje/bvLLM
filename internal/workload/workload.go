@@ -4,7 +4,6 @@
 package workload
 
 import (
-	"errors"
 	"fmt"
 	"math/rand/v2"
 	"strings"
@@ -27,9 +26,13 @@ type Session interface {
 
 // holds the knobs the workloads share.
 type Config struct {
-	Turns        int // requests per session (multiturn)
-	SystemTokens int // length of system prompts
-	UserTokens   int // length of each user message
+	Turns        int     // requests per session (multiturn)
+	SystemTokens int     // length of system prompts
+	UserTokens   int     // length of each user message
+	Agents       int     // distinct agents, each with its own system prompt (shared-prefix)
+	Docs         int     // documents to ask about (rag)
+	DocTokens    int     // length of each document (rag)
+	Zipf         float64 // popularity skew of agents and documents: 0 for uniform, else an exponent above 1
 }
 
 // lists the workloads.
@@ -55,13 +58,6 @@ func New(name string, cfg Config) (Workload, error) {
 		return nil, err
 	}
 	return w, nil
-}
-
-// returned by workloads that are still TODOs.
-var ErrNotImplemented = errors.New("not implemented yet")
-
-func notImplemented(name, file string) error {
-	return fmt.Errorf("workload %q: %w (see %s)", name, ErrNotImplemented, file)
 }
 
 // returns a session made of a single request.

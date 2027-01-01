@@ -39,6 +39,10 @@ func main() {
 		think     = flag.Duration("think", time.Second, "mean pause between a reply and the next turn")
 		sysTokens = flag.Int("system-tokens", 500, "system prompt length, in tokens")
 		usrTokens = flag.Int("user-tokens", 60, "user message length, in tokens")
+		agents    = flag.Int("agents", 24, "distinct agent system prompts (shared-prefix)")
+		docs      = flag.Int("docs", 200, "documents to ask about (rag)")
+		docTokens = flag.Int("doc-tokens", 1500, "document length, in tokens (rag)")
+		zipf      = flag.Float64("zipf", 1.1, "popularity skew of agents and documents: 0 for uniform, else above 1 (shared-prefix, rag)")
 		maxTokens = flag.Int("max-tokens", 32, "reply length to ask for")
 		seed      = flag.Uint64("seed", 1, "random seed: the same seed sends the same traffic")
 		out       = flag.String("out", "", "write one CSV row per request to this file")
@@ -48,7 +52,10 @@ func main() {
 	if *rate <= 0 {
 		fatal(errors.New("-rate must be positive"))
 	}
-	wl, err := workload.New(*wlName, workload.Config{Turns: *turns, SystemTokens: *sysTokens, UserTokens: *usrTokens})
+	wl, err := workload.New(*wlName, workload.Config{
+		Turns: *turns, SystemTokens: *sysTokens, UserTokens: *usrTokens,
+		Agents: *agents, Docs: *docs, DocTokens: *docTokens, Zipf: *zipf,
+	})
 	if err != nil {
 		fatal(err)
 	}

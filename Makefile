@@ -2,6 +2,7 @@
 GO       ?= go
 POLICY   ?= round-robin
 SLOTS    ?= 4
+WORKLOAD ?= multiturn
 RATE     ?= 0.5
 DURATION ?= 60s
 POLICIES ?= round-robin least-loaded
@@ -41,8 +42,8 @@ bench: build ## send multi-turn chat traffic through bvLLM (RATE, DURATION), sav
 	./bin/loadgen -rate $(RATE) -duration $(DURATION) \
 		-out bench/results/$(POLICY)-rate$(RATE)-$$(date +%Y%m%d-%H%M%S).csv
 
-sweep: build ## benchmark every policy at several rates (POLICIES, RATES, SWEEP_DURATION), restarting servers each run
-	POLICIES="$(POLICIES)" RATES="$(RATES)" SLOTS="$(SLOTS)" DURATION="$(SWEEP_DURATION)" ./scripts/bench-sweep.sh
+sweep: build ## benchmark every policy at several rates (POLICIES, RATES, SWEEP_DURATION, WORKLOAD), restarting servers each run
+	POLICIES="$(POLICIES)" RATES="$(RATES)" SLOTS="$(SLOTS)" WORKLOAD="$(WORKLOAD)" LOADGEN_ARGS="$(LOADGEN_ARGS)" ROUTER_ARGS="$(ROUTER_ARGS)" DURATION="$(SWEEP_DURATION)" ./scripts/bench-sweep.sh
 
 plot: ## chart p50/p99 TTFT vs rate from the latest sweep (SUMMARY=path/to/summary.csv) into docs/images/
 	@test -n "$(SUMMARY)" || { echo "no sweep found: run make sweep first"; exit 1; }

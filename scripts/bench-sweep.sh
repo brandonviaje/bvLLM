@@ -10,6 +10,9 @@ POLICIES="${POLICIES:-round-robin least-loaded}"
 RATES="${RATES:-0.5 1 1.5 2}"                   # list them lowest first: a policy stops once it breaks
 DURATION="${DURATION:-180s}"                    # how long each run keeps starting new sessions
 SLOTS="${SLOTS:-4}"                             # requests each server runs at once, told to fakellm and the router
+WORKLOAD="${WORKLOAD:-multiturn}"                # traffic loadgen sends: multiturn, shared-prefix or rag
+LOADGEN_ARGS="${LOADGEN_ARGS:-}"                # extra loadgen flags, such as -system-tokens 2000
+ROUTER_ARGS="${ROUTER_ARGS:-}"                  # extra router flags, such as -index-blocks 1200
 SEED="${SEED:-1}"                               # same seed = same traffic for every policy
 STOP_P99_MS="${STOP_P99_MS:-5000}"              # skip a policy's higher rates once its p99 TTFT passes this
 OUT="${OUT:-bench/results/sweep-$(date +%Y%m%d-%H%M%S)}"
@@ -66,7 +69,7 @@ for rate in $RATES; do
     pids+=($!)
     for port in "${BACKEND_PORTS[@]}"; do wait_ready "http://127.0.0.1:$port/health" "$OUT/logs/fakellm-$name.log"; done
 
-    ./bin/bvllm -policy "$policy" -slots "$SLOTS" >"$OUT/logs/router-$name.log" 2>&1 &
+    ./bin/bvllm -policy "$policy" -slots "$SLOTS" $ROUTER_ARGS >"$OUT/logs/router-$name.log" 2>&1 &
     pids+=($!)
     if ! wait_ready "http://127.0.0.1:$ROUTER_PORT/healthz" "$OUT/logs/router-$name.log"; then
       stopped[$policy]="router didn't start"
@@ -74,7 +77,7 @@ for rate in $RATES; do
       continue
     fi
 
-    ./bin/loadgen -rate "$rate" -duration "$DURATION" -seed "$SEED" -out "$OUT/$name.csv" 2>&1 | tee "$OUT/$name.txt" | sed 's/^/  /'
+    ./bin/loadgen -workload "$WORKLOAD" $LOADGEN_ARGS -rate "$rate" -duration "$DURATION" -seed "$SEED" -out "$OUT/$name.csv" 2>&1 | tee "$OUT/$name.txt" | sed 's/^/  /'
     stop_servers
 
     # turn loadgen's printed summary into one CSV row of milliseconds
