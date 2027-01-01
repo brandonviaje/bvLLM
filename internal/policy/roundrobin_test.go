@@ -35,7 +35,7 @@ func TestRoundRobinSpreadsEvenly(t *testing.T) {
 }
 
 func TestNewRejectsUnknownPolicy(t *testing.T) {
-	if _, err := New("coin-flip"); err == nil {
+	if _, err := New("coin-flip", Options{}); err == nil {
 		t.Fatal("want an error for an unknown policy")
 	}
 }

@@ -156,7 +156,7 @@ func TestStickyAddingBackendMovesSessionsOnlyToIt(t *testing.T) {
 }
 
 func TestNewBuildsSticky(t *testing.T) {
-	p, err := New("sticky")
+	p, err := New("sticky", Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

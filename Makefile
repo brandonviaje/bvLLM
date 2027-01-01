@@ -1,6 +1,7 @@
 # bvLLM: common commands. run `make help` to list them.
 GO       ?= go
 POLICY   ?= round-robin
+SLOTS    ?= 4
 RATE     ?= 0.5
 DURATION ?= 60s
 POLICIES ?= round-robin least-loaded
@@ -29,10 +30,10 @@ fmt: ## format the code
 	gofmt -w .
 
 fake: build ## start 3 simulated backends on :9001-9003 (no model or GPU needed)
-	./bin/fakellm -replicas 3 -port 9001
+	./bin/fakellm -replicas 3 -port 9001 -slots $(SLOTS)
 
-router: build ## start bvLLM on :8080 (POLICY=round-robin)
-	./bin/bvllm -policy $(POLICY)
+router: build ## start bvLLM on :8080 (POLICY=round-robin, SLOTS=4)
+	./bin/bvllm -policy $(POLICY) -slots $(SLOTS)
 
 # POLICY here only names the results file: set the same POLICY on `make router`.
 bench: build ## send multi-turn chat traffic through bvLLM (RATE, DURATION), save a CSV
@@ -41,7 +42,7 @@ bench: build ## send multi-turn chat traffic through bvLLM (RATE, DURATION), sav
 		-out bench/results/$(POLICY)-rate$(RATE)-$$(date +%Y%m%d-%H%M%S).csv
 
 sweep: build ## benchmark every policy at several rates (POLICIES, RATES, SWEEP_DURATION), restarting servers each run
-	POLICIES="$(POLICIES)" RATES="$(RATES)" DURATION="$(SWEEP_DURATION)" ./scripts/bench-sweep.sh
+	POLICIES="$(POLICIES)" RATES="$(RATES)" SLOTS="$(SLOTS)" DURATION="$(SWEEP_DURATION)" ./scripts/bench-sweep.sh
 
 plot: ## chart p50/p99 TTFT vs rate from the latest sweep (SUMMARY=path/to/summary.csv) into docs/images/
 	@test -n "$(SUMMARY)" || { echo "no sweep found: run make sweep first"; exit 1; }

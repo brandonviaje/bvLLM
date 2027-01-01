@@ -2,10 +2,12 @@ package policy
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/brandonviaje/bvLLM/internal/backend"
 	"github.com/brandonviaje/bvLLM/internal/index"
@@ -19,7 +21,7 @@ const longPromptTokens = 1000
 
 func newPredicted(t *testing.T) *PredictedTTFT {
 	t.Helper()
-	p, err := NewPredictedTTFT()
+	p, err := NewPredictedTTFT(4)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +189,7 @@ func TestPredictedConcurrentUse(t *testing.T) {
 }
 
 func TestNewBuildsPredictedTTFT(t *testing.T) {
-	p, err := New("predicted-ttft")
+	p, err := New("predicted-ttft", Options{Slots: 4})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,5 +239,88 @@ func TestPredictedBurstOnHeldPrefixStaysOnHolder(t *testing.T) {
 		}
 		// queue it the way the proxy does, with no first token yet, so the burst piles up
 		got.Begin(req.PrefillTokens)
+	}
+}
+
+func TestPredictedRejectsNegativeSlots(t *testing.T) {
+	if _, err := NewPredictedTTFT(-1); err == nil {
+		t.Fatal("NewPredictedTTFT(-1) returned no error")
+	}
+	if _, err := New("predicted-ttft", Options{Slots: -1}); err == nil {
+		t.Fatal(`New("predicted-ttft", Options{Slots: -1}) returned no error`)
+	}
+}
+
+func TestSlotWaitMs(t *testing.T) {
+	cases := []struct {
+		name     string
+		inFlight int64
+		slots    int
+		want     float64
+	}{
+		{"a slot is free", 3, 4, 0},
+		{"all slots busy: wait for one reply", 4, 4, 155},
+		{"two waiting ahead: wait for three replies", 6, 4, 465},
+		{"slots unknown", 10, 0, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := slotWaitMs(tc.inFlight, tc.slots, 620); got != tc.want {
+				t.Errorf("slotWaitMs(%d, %d, 620) = %v, want %v", tc.inFlight, tc.slots, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPredictedWeighsFullSlots(t *testing.T) {
+	cases := []struct {
+		name   string
+		slots  int
+		loads  []load
+		holder int   // index of the backend that already holds longPrompt; -1 for none
+		want   []int // indexes of the backends Pick may return
+	}{
+		{"full holder still beats recomputing 992 tokens", 4, []load{{}, {decoding: 4}}, 1, []int{1}},
+		{"holder with 6 waiting for a slot loses", 4, []load{{}, {decoding: 10}}, 1, []int{0}},
+		{"slot count unknown: in-flight requests are ignored", 0, []load{{}, {decoding: 10}}, 1, []int{1}},
+		{"no holder: a free slot beats a full server", 4, []load{{decoding: 4}, {decoding: 3}}, -1, []int{1}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bs := backendsWithLoad(t, tc.loads...)
+			for range 100 {
+				p, err := NewPredictedTTFT(tc.slots)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.holder >= 0 {
+					p.ix.Insert(bs[tc.holder].Name, index.BlockHashes(longPrompt))
+				}
+				got := slices.Index(bs, p.Pick(&Request{Prompt: longPrompt, PromptTokens: longPromptTokens}, bs))
+				if !slices.Contains(tc.want, got) {
+					t.Fatalf("picked backend %d, want one of %v", got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestPredictedObserveLearnsReplyTime(t *testing.T) {
+	p := newPredicted(t)
+	bs := testBackends(t, 1)
+	skipped := []*Result{
+		{Status: 502, TTFT: 100 * time.Millisecond, Latency: 1100 * time.Millisecond},
+		{Status: 200, TTFT: 0, Latency: 1100 * time.Millisecond},
+		{Status: 200, TTFT: 100 * time.Millisecond, Latency: 100 * time.Millisecond},
+	}
+	for _, res := range skipped {
+		p.Observe(&Request{}, bs[0], res)
+	}
+	if _, ok := p.reply[bs[0].Name]; ok {
+		t.Fatalf("learned %v ms from results that should be skipped", p.reply[bs[0].Name])
+	}
+	p.Observe(&Request{}, bs[0], &Result{Status: 200, TTFT: 100 * time.Millisecond, Latency: 1100 * time.Millisecond, CachedTokens: -1})
+	if got, want := p.reply[bs[0].Name], 0.9*defaultReplyMs+0.1*1000; math.Abs(got-want) > 1e-9 {
+		t.Errorf("reply time after one 1000 ms sample = %v, want %v", got, want)
 	}
 }

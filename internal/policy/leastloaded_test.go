@@ -182,7 +182,7 @@ func TestLeastLoadedFollowsPrefillProgress(t *testing.T) {
 }
 
 func TestNewBuildsLeastLoaded(t *testing.T) {
-	p, err := New("least-loaded")
+	p, err := New("least-loaded", Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

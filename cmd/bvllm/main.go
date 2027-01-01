@@ -25,6 +25,7 @@ func main() {
 		listen   = flag.String("listen", ":8080", "address to serve on")
 		backends = flag.String("backends", "http://localhost:9001,http://localhost:9002,http://localhost:9003", "comma-separated backend URLs")
 		polName  = flag.String("policy", "round-robin", "routing policy: "+strings.Join(policy.Names, ", "))
+		slots    = flag.Int("slots", 4, "requests each backend runs at once (llama.cpp -np, fakellm -slots); 0 if unknown")
 		verbose  = flag.Bool("v", false, "log every request")
 	)
 	flag.Parse()
@@ -35,18 +36,18 @@ func main() {
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 
-	if err := run(*listen, *backends, *polName, logger); err != nil {
+	if err := run(*listen, *backends, *polName, policy.Options{Slots: *slots}, logger); err != nil {
 		logger.Error("exiting", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(listen, backendList, polName string, logger *slog.Logger) error {
+func run(listen, backendList, polName string, opts policy.Options, logger *slog.Logger) error {
 	bs, err := backend.ParseList(backendList)
 	if err != nil {
 		return err
 	}
-	pol, err := policy.New(polName)
+	pol, err := policy.New(polName, opts)
 	if err != nil {
 		return err
 	}
@@ -65,7 +66,7 @@ func run(listen, backendList, polName string, logger *slog.Logger) error {
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
-	logger.Info("bvLLM listening", "addr", listen, "policy", pol.Name(), "backends", backendList)
+	logger.Info("bvLLM listening", "addr", listen, "policy", pol.Name(), "slots", opts.Slots, "backends", backendList)
 
 	select {
 	case err := <-errc:

@@ -1,28 +1,38 @@
 package policy
 
 import (
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"sync"
+	"time"
 
 	"github.com/brandonviaje/bvLLM/internal/backend"
 	"github.com/brandonviaje/bvLLM/internal/index"
 )
 
-const defaultCostMs = 1.0
+const defaultCostMs = 1.0    // ms to prefill one token: fakellm computes 1,000 tokens/s
+const defaultReplyMs = 620.0 // ms a request holds its slot after the first token: fakellm's 32-token reply at 50 tokens/s
 
 // PredictedTTFT picks the backend with lowest predicted TTFT
 type PredictedTTFT struct {
 	mu    sync.Mutex         // mutex
 	ix    *index.Index       // index
 	costs map[string]float64 // backend name -> learned ms per uncached token
+	reply map[string]float64 // backend name -> learned ms from first token to last, how long a reply holds a slot
+	slots int                // requests each backend runs at once; 0 if unknown
 }
 
-// NewPredictedTTFT returns a predicted TTFT policy
-func NewPredictedTTFT() (*PredictedTTFT, error) {
+// NewPredictedTTFT returns a predicted TTFT policy for backends that each run slots requests at once (0 if unknown)
+func NewPredictedTTFT(slots int) (*PredictedTTFT, error) {
+	if slots < 0 {
+		return nil, fmt.Errorf("predicted-ttft: slots must be 0 or more, got %d", slots)
+	}
 	return &PredictedTTFT{
 		ix:    index.New(2000),
 		costs: make(map[string]float64),
+		reply: make(map[string]float64),
+		slots: slots,
 	}, nil
 }
 
@@ -41,18 +51,25 @@ func (p *PredictedTTFT) Pick(req *Request, backends []*backend.Backend) *backend
 		cached := cachedTokens(req, matched, b.Name) // tokens of this prompt that b probably holds
 		uncached := int64(req.PromptTokens - cached) // # of tokens still needin to be processed
 
-		// get this backends learned processing cost
+		// get this backends learned processing cost and reply time
 		p.mu.Lock()
 		cost, ok := p.costs[b.Name]
+		replyMs, replyOK := p.reply[b.Name]
 		p.mu.Unlock()
 
-		// use default estimate until enough observations are available
+		// use default estimate until enough observations available
 		if !ok {
 			cost = defaultCostMs
+		}
+		if !replyOK {
+			replyMs = defaultReplyMs
 		}
 
 		// predict TTFT: (queued prefill tokens + uncached prompt tokens) * estimated processing cost per token
 		predicted := float64(b.QueuedPrefillTokens()+uncached) * cost
+
+		// wait for enough running replies to finish that one frees up for this request
+		predicted += slotWaitMs(b.InFlight(), p.slots, replyMs)
 
 		// new lowest predicted TTFT: start fresh tie group
 		if predicted < lowest {
@@ -73,6 +90,15 @@ func (p *PredictedTTFT) Pick(req *Request, backends []*backend.Backend) *backend
 	return best
 }
 
+// slotWaitMs estimates how long a new request waits for a free slot on a backend 
+func slotWaitMs(inFlight int64, slots int, replyMs float64) float64 {
+	if slots <= 0 || inFlight < int64(slots) {
+		return 0
+	}
+	ahead := inFlight - int64(slots) + 1             // replies that must finish before this request gets a slot
+	return float64(ahead) * replyMs / float64(slots) 
+}
+
 // cachedTokens estimates how many of req's prompt tokens a backend holds: 16 per matched block, capped at the prompt size
 func cachedTokens(req *Request, matched map[string]int, name string) int {
 	return min(matched[name]*index.BlockSize/4, req.PromptTokens)
@@ -80,6 +106,7 @@ func cachedTokens(req *Request, matched map[string]int, name string) int {
 
 // Observe updates backends estimated processing cost using prefill performance
 func (p *PredictedTTFT) Observe(req *Request, chosen *backend.Backend, res *Result) {
+	p.observeReply(chosen.Name, res)
 	uncached := res.PromptTokens - res.CachedTokens
 
 	// skip observations w invalid cache counts, negative prefill time or no uncached tokens
@@ -99,4 +126,20 @@ func (p *PredictedTTFT) Observe(req *Request, chosen *backend.Backend, res *Resu
 	}
 
 	p.costs[chosen.Name] = 0.9*cost + 0.1*sample // weigh prev estimate at 90% and new observation at 10% to smooth out fluctuations between individual requests
+}
+
+// observeReply learns how long a reply holds its slot after the first token, from streamed replies that finished
+func (p *PredictedTTFT) observeReply(name string, res *Result) {
+	if res.Status != 200 || res.TTFT <= 0 || res.Latency <= res.TTFT {
+		return // not streamed, failed, or no time after the first token to learn from
+	}
+	sample := float64(res.Latency-res.TTFT) / float64(time.Millisecond)
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	replyMs, ok := p.reply[name]
+	if !ok {
+		replyMs = defaultReplyMs
+	}
+	p.reply[name] = 0.9*replyMs + 0.1*sample // same 90/10 moving average as the prefill cost
 }

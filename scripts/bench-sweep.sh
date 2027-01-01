@@ -9,6 +9,7 @@ cd "$(dirname "$0")/.."
 POLICIES="${POLICIES:-round-robin least-loaded}"
 RATES="${RATES:-0.5 1 1.5 2}"                   # list them lowest first: a policy stops once it breaks
 DURATION="${DURATION:-180s}"                    # how long each run keeps starting new sessions
+SLOTS="${SLOTS:-4}"                             # requests each server runs at once, told to fakellm and the router
 SEED="${SEED:-1}"                               # same seed = same traffic for every policy
 STOP_P99_MS="${STOP_P99_MS:-5000}"              # skip a policy's higher rates once its p99 TTFT passes this
 OUT="${OUT:-bench/results/sweep-$(date +%Y%m%d-%H%M%S)}"
@@ -61,11 +62,11 @@ for rate in $RATES; do
     fi
     echo "[$n/$total] $name"
 
-    ./bin/fakellm -replicas 3 -port "${BACKEND_PORTS[0]}" >"$OUT/logs/fakellm-$name.log" 2>&1 &
+    ./bin/fakellm -replicas 3 -port "${BACKEND_PORTS[0]}" -slots "$SLOTS" >"$OUT/logs/fakellm-$name.log" 2>&1 &
     pids+=($!)
     for port in "${BACKEND_PORTS[@]}"; do wait_ready "http://127.0.0.1:$port/health" "$OUT/logs/fakellm-$name.log"; done
 
-    ./bin/bvllm -policy "$policy" >"$OUT/logs/router-$name.log" 2>&1 &
+    ./bin/bvllm -policy "$policy" -slots "$SLOTS" >"$OUT/logs/router-$name.log" 2>&1 &
     pids+=($!)
     if ! wait_ready "http://127.0.0.1:$ROUTER_PORT/healthz" "$OUT/logs/router-$name.log"; then
       stopped[$policy]="router didn't start"
