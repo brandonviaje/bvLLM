@@ -43,7 +43,8 @@ var Names = []string{"round-robin", "least-loaded", "sticky", "predicted-ttft"}
 
 // Options holds what the router knows about its backends, for policies that need it.
 type Options struct {
-	Slots int // requests each backend runs at once; 0 if unknown
+	Slots       int // requests each backend runs at once; 0 if unknown
+	IndexBlocks int // 16-token blocks the prefix index remembers per backend; 0 for the default
 }
 
 // New returns the policy with the given name.
@@ -60,7 +61,7 @@ func New(name string, opts Options) (Policy, error) {
 	case "sticky":
 		p, err = NewSticky()
 	case "predicted-ttft":
-		p, err = NewPredictedTTFT(opts.Slots)
+		p, err = NewPredictedTTFT(opts)
 	default:
 		return nil, fmt.Errorf("unknown policy %q (want one of %s)", name, strings.Join(Names, ", "))
 	}

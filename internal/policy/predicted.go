@@ -11,8 +11,9 @@ import (
 	"github.com/brandonviaje/bvLLM/internal/index"
 )
 
-const defaultCostMs = 1.0    // ms to prefill one token: fakellm computes 1,000 tokens/s
-const defaultReplyMs = 620.0 // ms a request holds its slot after the first token: fakellm's 32-token reply at 50 tokens/s
+const defaultCostMs = 1.0       // ms to prefill one token: fakellm computes 1,000 tokens/s
+const defaultIndexBlocks = 2000 // about 32k tokens per backend when Options.IndexBlocks is 0
+const defaultReplyMs = 620.0    // ms a request holds its slot after the first token: fakellm's 32-token reply at 50 tokens/s
 
 // PredictedTTFT picks the backend with lowest predicted TTFT
 type PredictedTTFT struct {
@@ -23,16 +24,23 @@ type PredictedTTFT struct {
 	slots int                // requests each backend runs at once; 0 if unknown
 }
 
-// NewPredictedTTFT returns a predicted TTFT policy for backends that each run slots requests at once (0 if unknown)
-func NewPredictedTTFT(slots int) (*PredictedTTFT, error) {
-	if slots < 0 {
-		return nil, fmt.Errorf("predicted-ttft: slots must be 0 or more, got %d", slots)
+// NewPredictedTTFT returns a predicted TTFT policy sized by opts: slots per backend (0 if unknown) and index blocks (0 for the default)
+func NewPredictedTTFT(opts Options) (*PredictedTTFT, error) {
+	if opts.Slots < 0 {
+		return nil, fmt.Errorf("predicted-ttft: slots must be 0 or more, got %d", opts.Slots)
+	}
+	if opts.IndexBlocks < 0 {
+		return nil, fmt.Errorf("predicted-ttft: index blocks must be 0 or more, got %d", opts.IndexBlocks)
+	}
+	blocks := opts.IndexBlocks
+	if blocks == 0 {
+		blocks = defaultIndexBlocks
 	}
 	return &PredictedTTFT{
-		ix:    index.New(2000),
+		ix:    index.New(blocks),
 		costs: make(map[string]float64),
 		reply: make(map[string]float64),
-		slots: slots,
+		slots: opts.Slots,
 	}, nil
 }
 

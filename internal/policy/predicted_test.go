@@ -21,7 +21,7 @@ const longPromptTokens = 1000
 
 func newPredicted(t *testing.T) *PredictedTTFT {
 	t.Helper()
-	p, err := NewPredictedTTFT(4)
+	p, err := NewPredictedTTFT(Options{Slots: 4})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,8 +243,11 @@ func TestPredictedBurstOnHeldPrefixStaysOnHolder(t *testing.T) {
 }
 
 func TestPredictedRejectsNegativeSlots(t *testing.T) {
-	if _, err := NewPredictedTTFT(-1); err == nil {
-		t.Fatal("NewPredictedTTFT(-1) returned no error")
+	if _, err := NewPredictedTTFT(Options{Slots: -1}); err == nil {
+		t.Fatal("NewPredictedTTFT with -1 slots returned no error")
+	}
+	if _, err := NewPredictedTTFT(Options{IndexBlocks: -1}); err == nil {
+		t.Fatal("NewPredictedTTFT with -1 index blocks returned no error")
 	}
 	if _, err := New("predicted-ttft", Options{Slots: -1}); err == nil {
 		t.Fatal(`New("predicted-ttft", Options{Slots: -1}) returned no error`)
@@ -289,7 +292,7 @@ func TestPredictedWeighsFullSlots(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			bs := backendsWithLoad(t, tc.loads...)
 			for range 100 {
-				p, err := NewPredictedTTFT(tc.slots)
+				p, err := NewPredictedTTFT(Options{Slots: tc.slots})
 				if err != nil {
 					t.Fatal(err)
 				}

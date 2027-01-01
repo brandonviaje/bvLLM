@@ -26,6 +26,7 @@ func main() {
 		backends = flag.String("backends", "http://localhost:9001,http://localhost:9002,http://localhost:9003", "comma-separated backend URLs")
 		polName  = flag.String("policy", "round-robin", "routing policy: "+strings.Join(policy.Names, ", "))
 		slots    = flag.Int("slots", 4, "requests each backend runs at once (llama.cpp -np, fakellm -slots); 0 if unknown")
+		ixBlocks = flag.Int("index-blocks", 2000, "16-token blocks the prefix index remembers per backend: the backend's KV cache size in tokens / 16 (llama.cpp: -c / 16)")
 		verbose  = flag.Bool("v", false, "log every request")
 	)
 	flag.Parse()
@@ -36,7 +37,7 @@ func main() {
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 
-	if err := run(*listen, *backends, *polName, policy.Options{Slots: *slots}, logger); err != nil {
+	if err := run(*listen, *backends, *polName, policy.Options{Slots: *slots, IndexBlocks: *ixBlocks}, logger); err != nil {
 		logger.Error("exiting", "err", err)
 		os.Exit(1)
 	}
@@ -66,7 +67,7 @@ func run(listen, backendList, polName string, opts policy.Options, logger *slog.
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
-	logger.Info("bvLLM listening", "addr", listen, "policy", pol.Name(), "slots", opts.Slots, "backends", backendList)
+	logger.Info("bvLLM listening", "addr", listen, "policy", pol.Name(), "slots", opts.Slots, "index_blocks", opts.IndexBlocks, "backends", backendList)
 
 	select {
 	case err := <-errc:
