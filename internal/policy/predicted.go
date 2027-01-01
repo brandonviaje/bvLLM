@@ -90,13 +90,13 @@ func (p *PredictedTTFT) Pick(req *Request, backends []*backend.Backend) *backend
 	return best
 }
 
-// slotWaitMs estimates how long a new request waits for a free slot on a backend 
+// slotWaitMs estimates how long a new request waits for a free slot on a backend
 func slotWaitMs(inFlight int64, slots int, replyMs float64) float64 {
 	if slots <= 0 || inFlight < int64(slots) {
 		return 0
 	}
-	ahead := inFlight - int64(slots) + 1             // replies that must finish before this request gets a slot
-	return float64(ahead) * replyMs / float64(slots) 
+	ahead := inFlight - int64(slots) + 1 // replies that must finish before this request gets a slot
+	return float64(ahead) * replyMs / float64(slots)
 }
 
 // cachedTokens estimates how many of req's prompt tokens a backend holds: 16 per matched block, capped at the prompt size
